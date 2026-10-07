@@ -216,6 +216,10 @@
   .budget-row .value { font-size: 16px; font-weight: 600; }
   .btn-link { border: none; background: none; color: var(--primary); cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 4px; }
   .btn-link:hover { background: var(--primary-light); }
+  .btn-link.danger { color: var(--expense); }
+  .btn-link.danger:hover { background: #fdeeee; }
+  .budget-actions .reset { color: var(--expense); border-color: var(--expense); }
+  .budget-actions .reset:hover { background: #fdeeee; }
   .budget-progress { margin-bottom: 4px; }
   .budget-progress .bar { height: 8px; background: var(--primary-light); border-radius: 4px; overflow: hidden; }
   .budget-progress .fill { height: 100%; background: var(--primary); border-radius: 4px; transition: width 0.3s; }
@@ -905,9 +909,12 @@
     if (budgetMode === "edit") {
       document.getElementById("btnSaveBudget").addEventListener("click", saveBudgetEdit);
       document.getElementById("btnCancelBudget").addEventListener("click", cancelBudgetEdit);
+      document.getElementById("btnClearBudgetEdit").addEventListener("click", clearBudgetEdit);
     } else {
       var editBtn = document.getElementById("btnEditBudget");
       if (editBtn) editBtn.addEventListener("click", function () { budgetMode = "edit"; renderBudget(); });
+      var resetBtn = document.getElementById("btnResetBudget");
+      if (resetBtn) resetBtn.addEventListener("click", resetBudget);
     }
   }
 
@@ -915,6 +922,8 @@
     var cur = currentMonthExpense();
     var total = budget.total;
     var spent = cur.total;
+    var hasCatBudget = EXPENSE_CATEGORIES.some(function (c) { return (budget.categories[c] || 0) > 0; });
+    var hasBudget = total > 0 || hasCatBudget;
     var html = "";
 
     // 超支顶部警告条
@@ -932,6 +941,9 @@
       html += '<span class="value" style="color:var(--text-light);font-size:14px">未设置</span>';
     }
     html += '<button type="button" class="btn-link" id="btnEditBudget">' + (total > 0 ? "设置" : "设置预算") + '</button>';
+    if (hasBudget) {
+      html += '<button type="button" class="btn-link danger" id="btnResetBudget" title="清空全部预算">重置</button>';
+    }
     html += '</div>';
 
     if (total > 0) {
@@ -952,8 +964,7 @@
     html += '</div>';
 
     // 类别预算详情
-    var hasCatBudget = EXPENSE_CATEGORIES.some(function (c) { return (budget.categories[c] || 0) > 0; });
-    if (hasCatBudget || total > 0) {
+    if (hasBudget) {
       var rows = [];
       EXPENSE_CATEGORIES.forEach(function (c) {
         var b = budget.categories[c] || 0;
@@ -998,6 +1009,7 @@
     });
     html += '<div class="budget-actions">';
     html += '<button type="button" class="save" id="btnSaveBudget">保存</button>';
+    html += '<button type="button" class="reset" id="btnClearBudgetEdit" title="清空所有输入">清空</button>';
     html += '<button type="button" id="btnCancelBudget">取消</button>';
     html += '</div></div>';
     return html;
@@ -1023,6 +1035,22 @@
   function cancelBudgetEdit() {
     budgetMode = "view";
     renderBudget();
+  }
+
+  function resetBudget() {
+    if (!window.confirm("确定要清空全部预算（含总预算与各类别预算）吗？此操作不可恢复。")) return;
+    budget = { total: 0, categories: {} };
+    saveBudget();
+    renderBudget();
+    showToast("预算已重置");
+  }
+
+  function clearBudgetEdit() {
+    document.getElementById("budgetTotalInput").value = "";
+    document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
+      inp.value = "";
+    });
+    showToast("已清空输入");
   }
 
   function checkBudgetAlert(record) {
