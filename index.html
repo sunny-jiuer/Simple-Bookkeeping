@@ -124,6 +124,26 @@
   }
   .btn-del:hover { color: var(--expense); background: #fdeeee; }
   .empty { text-align: center; color: var(--text-light); font-size: 14px; padding: 28px 0; }
+  .dim-switch { display: inline-flex; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); margin-bottom: 12px; }
+  .dim-switch button {
+    padding: 8px 18px;
+    border: none;
+    background: #fff;
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--text-light);
+  }
+  .dim-switch button.active { background: var(--primary); color: #fff; font-weight: 600; }
+  .stats-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .stats-table th, .stats-table td { padding: 9px 6px; text-align: right; border-bottom: 1px solid var(--border); }
+  .stats-table th { color: var(--text-light); font-weight: 500; font-size: 12px; }
+  .stats-table th:first-child, .stats-table td:first-child { text-align: left; }
+  .stats-table tr:last-child td { border-bottom: none; }
+  .stats-bar-wrap { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; width: 100%; }
+  .stats-bar { height: 6px; background: var(--primary-light); border-radius: 3px; min-width: 4px; }
+  .stats-bar.income { background: #e8f7ee; }
+  .stats-bar.expense { background: #fdeeee; }
+  .stats-empty { text-align: center; color: var(--text-light); font-size: 13px; padding: 20px 0; }
   .toast {
     position: fixed;
     top: 20px;
@@ -165,6 +185,15 @@
       <div class="label">总支出</div>
       <div class="value expense" id="totalExpense">0.00</div>
     </div>
+  </div>
+
+  <div class="card">
+    <h2>统计</h2>
+    <div class="dim-switch" id="statsSwitch">
+      <button type="button" class="active" data-dim="month">按月</button>
+      <button type="button" data-dim="category">按类别</button>
+    </div>
+    <div id="statsContent"></div>
   </div>
 
   <div class="card">
@@ -213,6 +242,7 @@
 
   var records = loadRecords();
   var currentType = "income";
+  var currentDim = "month";
   var editId = null;
 
   // ---------- 基础工具 ----------
@@ -346,9 +376,93 @@
     document.getElementById("headerCount").textContent = records.length + " 笔记录";
   }
 
+  // ---------- 统计 ----------
+  function renderStats() {
+    var el = document.getElementById("statsContent");
+    if (records.length === 0) {
+      el.innerHTML = '<div class="stats-empty">暂无数据可统计</div>';
+      return;
+    }
+    el.innerHTML = currentDim === "month" ? renderMonthStats() : renderCategoryStats();
+  }
+
+  function renderMonthStats() {
+    var map = {};
+    records.forEach(function (r) {
+      var m = (r.date || "").slice(0, 7);
+      if (!m) m = "未知";
+      if (!map[m]) map[m] = { income: 0, expense: 0 };
+      if (r.type === "income") map[m].income += Number(r.amount) || 0;
+      else map[m].expense += Number(r.amount) || 0;
+    });
+    var months = Object.keys(map).sort().reverse();
+    var maxVal = 0;
+    months.forEach(function (m) {
+      var v = Math.max(map[m].income, map[m].expense);
+      if (v > maxVal) maxVal = v;
+    });
+    var html = '<table class="stats-table"><thead><tr>' +
+      '<th>月份</th><th>收入</th><th>支出</th><th>结余</th></tr></thead><tbody>';
+    months.forEach(function (m) {
+      var d = map[m];
+      var bal = d.income - d.expense;
+      var inW = maxVal > 0 ? (d.income / maxVal * 100) : 0;
+      var exW = maxVal > 0 ? (d.expense / maxVal * 100) : 0;
+      html += '<tr>';
+      html += '<td>' + escapeHtml(m) + '</td>';
+      html += '<td><div class="stats-bar-wrap"><span style="color:var(--income)">' + formatMoney(d.income) + '</span>' +
+        '<span class="stats-bar income" style="width:' + inW.toFixed(1) + '%"></span></div></td>';
+      html += '<td><div class="stats-bar-wrap"><span style="color:var(--expense)">' + formatMoney(d.expense) + '</span>' +
+        '<span class="stats-bar expense" style="width:' + exW.toFixed(1) + '%"></span></div></td>';
+      html += '<td style="color:' + (bal >= 0 ? 'var(--income)' : 'var(--expense)') + '">' + formatMoney(bal) + '</td>';
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+    return html;
+  }
+
+  function renderCategoryStats() {
+    var map = {};
+    var incomeTotal = 0, expenseTotal = 0;
+    records.forEach(function (r) {
+      var key = r.type + "|" + r.category;
+      if (!map[key]) map[key] = { type: r.type, category: r.category, amount: 0 };
+      map[key].amount += Number(r.amount) || 0;
+      if (r.type === "income") incomeTotal += Number(r.amount) || 0;
+      else expenseTotal += Number(r.amount) || 0;
+    });
+    var arr = Object.keys(map).map(function (k) { return map[k]; });
+    arr.sort(function (a, b) {
+      if (a.type !== b.type) return a.type === "income" ? -1 : 1;
+      return b.amount - a.amount;
+    });
+    var maxVal = 0;
+    arr.forEach(function (it) {
+      if (it.amount > maxVal) maxVal = it.amount;
+    });
+    var html = '<table class="stats-table"><thead><tr>' +
+      '<th>类别</th><th>类型</th><th>金额</th><th>占比</th></tr></thead><tbody>';
+    arr.forEach(function (it) {
+      var total = it.type === "income" ? incomeTotal : expenseTotal;
+      var pct = total > 0 ? (it.amount / total * 100) : 0;
+      var w = maxVal > 0 ? (it.amount / maxVal * 100) : 0;
+      var col = it.type === "income" ? 'var(--income)' : 'var(--expense)';
+      html += '<tr>';
+      html += '<td>' + escapeHtml(it.category) + '</td>';
+      html += '<td style="color:' + col + '">' + (it.type === "income" ? "收入" : "支出") + '</td>';
+      html += '<td style="text-align:left"><div class="stats-bar-wrap" style="justify-content:flex-start"><span style="color:' + col + '">' + formatMoney(it.amount) + '</span>' +
+        '<span class="stats-bar ' + it.type + '" style="width:' + w.toFixed(1) + '%"></span></div></td>';
+      html += '<td>' + pct.toFixed(1) + '%</td>';
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+    return html;
+  }
+
   function renderAll() {
     renderList();
     renderSummary();
+    renderStats();
   }
 
   // ---------- 增删 ----------
@@ -409,6 +523,17 @@
     document.getElementById("btnAdd").addEventListener("click", addRecord);
     document.getElementById("filterType").addEventListener("change", renderList);
     document.getElementById("btnClear").addEventListener("click", clearAll);
+
+    document.getElementById("statsSwitch").addEventListener("click", function (e) {
+      var btn = e.target.closest("button");
+      if (!btn) return;
+      currentDim = btn.dataset.dim;
+      document.querySelectorAll("#statsSwitch button").forEach(function (b) {
+        b.classList.remove("active");
+      });
+      btn.classList.add("active");
+      renderStats();
+    });
 
     document.getElementById("amount").addEventListener("keydown", function (e) {
       if (e.key === "Enter") addRecord();
