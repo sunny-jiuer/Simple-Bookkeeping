@@ -55,6 +55,8 @@
   }
   .book-btn:hover { border-color: var(--primary); color: var(--primary); }
   .book-btn.del:hover { border-color: var(--expense); color: var(--expense); background: #fdeeee; }
+  .book-btn.locked { background: var(--primary-light); border-color: var(--primary); color: var(--primary); }
+  .book-btn.locked:hover { background: var(--primary-light); }
   .module-drag { position: relative; min-height: 260px; }
   .drag-handle {
     position: absolute;
@@ -289,6 +291,7 @@
     <h1>📒 简易记账本</h1>
     <div class="book-switch">
       <select id="bookSelect" title="切换账本"></select>
+      <button type="button" class="book-btn" id="btnLock" title="启用加密存储">🔓</button>
       <button type="button" class="book-btn" id="btnNewBook" title="新建账本">＋</button>
       <button type="button" class="book-btn del" id="btnDelBook" title="删除当前账本">✕</button>
     </div>
@@ -371,19 +374,21 @@
   var BOOKS_KEY = "simple-bookkeeping-books";
   var LEGACY_RECORDS_KEY = "simple-bookkeeping-records";
   var LEGACY_BUDGET_KEY = "simple-bookkeeping-budget";
+  var SECURE_SALT = "simple-bookkeeping-v1-salt";
 
   var INCOME_CATEGORIES = ["工资", "奖金", "兼职", "理财", "红包", "其他"];
   var EXPENSE_CATEGORIES = ["餐饮", "购物", "交通", "居住", "娱乐", "医疗", "教育", "通讯", "其他"];
 
-  var books = loadBooks();
-  var currentBookId = (books[0] && books[0].id) || null;
+  var books = [];
+  var currentBookId = null;
   var records = [];
   var budget = { total: 0, categories: {} };
   var budgetMode = "view";
   var currentType = "income";
   var currentDim = "month";
   var editId = null;
-  loadCurrentData();
+  var currentPassword = null;  // 当前解锁所用密码（内存中，刷新页面后丢失）
+  var isEncrypted = false;     // localStorage 中的数据是否处于加密状态
 
   // ---------- 基础工具 ----------
   function genId() {
@@ -419,7 +424,142 @@
   }
 
   function saveBooks() {
-    localStorage.setItem(BOOKS_KEY, JSON.stringify(books));
+    var json = JSON.stringify(books);
+    if (isEncrypted && currentPassword) {
+      localStorage.setItem(BOOKS_KEY, "enc:" + xorEncrypt(json, currentPassword));
+    } else {
+      localStorage.setItem(BOOKS_KEY, json);
+    }
+  }
+
+  // ---------- 加密工具（XOR + Base64，同步实现） ----------
+  function xorEncrypt(text, password) {
+    var pw = (password || "") + SECURE_SALT;
+    var key = new TextEncoder().encode(pw);
+    var data = new TextEncoder().encode(text);
+    var out = new Uint8Array(data.length);
+    for (var i = 0; i < data.length; i++) {
+      out[i] = data[i] ^ key[i % key.length];
+    }
+    var s = "";
+    for (var j = 0; j < out.length; j++) s += String.fromCharCode(out[j]);
+    return btoa(s);
+  }
+
+  function xorDecrypt(b64, password) {
+    var pw = (password || "") + SECURE_SALT;
+    var key = new TextEncoder().encode(pw);
+    var s;
+    try { s = atob(b64); } catch (e) { throw new Error("base64 解码失败"); }
+    var data = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) data[i] = s.charCodeAt(i);
+    var out = new Uint8Array(data.length);
+    for (var i = 0; i < data.length; i++) {
+      out[i] = data[i] ^ key[i % key.length];
+    }
+    return new TextDecoder().decode(out);
+  }
+
+  // 数据加载入口：检测加密前缀，必要时循环提示输入密码
+  function loadData() {
+    var raw = localStorage.getItem(BOOKS_KEY);
+    if (typeof raw !== "string" || raw.length === 0) {
+      books = loadBooks();
+      currentBookId = (books[0] && books[0].id) || null;
+      loadCurrentData();
+      return;
+    }
+    if (raw.indexOf("enc:") === 0) {
+      isEncrypted = true;
+      var b64 = raw.slice(4);
+      while (true) {
+        var pwd = window.prompt("数据已加密，请输入密码解锁：");
+        if (pwd === null) {
+          // 用户取消：加载空白账本兜底，避免页面阻塞
+          books = [{ id: genId(), name: "默认账本", records: [], budget: { total: 0, categories: {} } }];
+          currentBookId = books[0].id;
+          loadCurrentData();
+          showToast("未输入密码，已加载空白账本");
+          return;
+        }
+        if (pwd.length === 0) {
+          showToast("密码不能为空");
+          continue;
+        }
+        try {
+          var plain = xorDecrypt(b64, pwd);
+          var data = JSON.parse(plain);
+          if (Array.isArray(data)) {
+            currentPassword = pwd;
+            books = data;
+            currentBookId = (books[0] && books[0].id) || null;
+            loadCurrentData();
+            showToast("已解锁加密数据");
+            return;
+          }
+        } catch (e) {}
+        showToast("密码错误，请重试");
+      }
+    }
+    // 明文存储
+    isEncrypted = false;
+    books = loadBooks();
+    currentBookId = (books[0] && books[0].id) || null;
+    loadCurrentData();
+  }
+
+  // ---------- 加密 UI 状态 ----------
+  function updateLockUI() {
+    var btn = document.getElementById("btnLock");
+    if (!btn) return;
+    if (isEncrypted) {
+      btn.textContent = "🔒";
+      btn.title = "数据已加密存储（点击关闭加密）";
+      btn.classList.add("locked");
+    } else {
+      btn.textContent = "🔓";
+      btn.title = "数据未加密（点击启用加密）";
+      btn.classList.remove("locked");
+    }
+  }
+
+  function enableEncryption() {
+    if (isEncrypted) {
+      showToast("数据已处于加密状态");
+      return;
+    }
+    var pwd = window.prompt("请设置加密密码（至少 4 位）：");
+    if (pwd === null) return;
+    if (pwd.length < 4) {
+      showToast("密码至少需要 4 位");
+      return;
+    }
+    var pwd2 = window.prompt("请再次输入密码以确认：");
+    if (pwd2 === null) return;
+    if (pwd !== pwd2) {
+      showToast("两次输入不一致");
+      return;
+    }
+    currentPassword = pwd;
+    isEncrypted = true;
+    saveBooks(); // 以加密形式重写 localStorage
+    updateLockUI();
+    showToast("已启用加密存储");
+  }
+
+  function disableEncryption() {
+    if (!isEncrypted) return;
+    // 关闭加密时不再要求再次输入密码（当前密码已在内存中）
+    isEncrypted = false;
+    saveBooks(); // 以明文重写
+    currentPassword = null;
+    updateLockUI();
+    showToast("已关闭加密存储");
+  }
+
+  function toggleLock() {
+    if (isEncrypted) disableEncryption();
+    else enableEncryption();
   }
 
   function getCurrentBook() {
@@ -1096,6 +1236,7 @@
     });
     document.getElementById("btnNewBook").addEventListener("click", createBook);
     document.getElementById("btnDelBook").addEventListener("click", deleteBook);
+    document.getElementById("btnLock").addEventListener("click", toggleLock);
 
     document.getElementById("statsSwitch").addEventListener("click", function (e) {
       var btn = e.target.closest("button");
@@ -1208,12 +1349,14 @@
 
   // ---------- 启动 ----------
   function init() {
+    loadData();
     document.getElementById("date").value = todayString();
     applyLayout();
     renderCategories();
     renderBookSelect();
     bindEvents();
     initDragDrop();
+    updateLockUI();
     renderAll();
   }
 
