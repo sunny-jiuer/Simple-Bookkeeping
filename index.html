@@ -141,6 +141,13 @@
     transition: opacity 0.2s;
   }
   .btn-add:hover { opacity: 0.9; }
+  .cat-manager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .cat-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; background: var(--primary-light); color: var(--primary); border-radius: 12px; font-size: 12px; }
+  .cat-chip .del { background: none; border: none; color: var(--primary); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; opacity: 0.6; }
+  .cat-chip .del:hover { opacity: 1; color: var(--expense); }
+  .cat-chip.fixed { background: #f3f4f6; color: var(--text-light); }
+  .cat-add { border: 1px dashed var(--border); background: none; color: var(--text-light); font-size: 12px; padding: 3px 10px; border-radius: 12px; cursor: pointer; transition: all 0.2s; }
+  .cat-add:hover { border-color: var(--primary); color: var(--primary); }
   .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
   .toolbar select { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; background: #fff; }
   .count { font-size: 13px; color: var(--text-light); }
@@ -241,6 +248,8 @@
   .budget-edit .form-row label { width: 80px; font-size: 13px; color: var(--text-light); flex-shrink: 0; }
   .budget-edit .form-row input { flex: 1; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; outline: none; }
   .budget-edit .form-row input:focus { border-color: var(--primary); }
+  .budget-edit .form-row input[readonly] { background: #f9fafb; color: var(--text-light); }
+  .budget-auto-hint { color: var(--text-light); font-size: 11px; margin-left: 4px; font-weight: normal; }
   .budget-actions { display: flex; gap: 8px; margin-top: 12px; }
   .budget-actions button { flex: 1; padding: 10px; border-radius: 6px; cursor: pointer; font-size: 14px; border: 1px solid var(--border); background: #fff; color: var(--text); transition: opacity 0.2s; }
   .budget-actions .save { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
@@ -341,6 +350,7 @@
       <input type="number" id="amount" placeholder="金额（元）" min="0" step="0.01">
       <select id="category"></select>
     </div>
+    <div class="cat-manager" id="catManager"></div>
     <div class="form-row">
       <input type="date" id="date">
     </div>
@@ -424,7 +434,11 @@
         oldBudget = { total: Math.max(0, Number(b.total) || 0), categories: cats };
       }
     } catch (e) {}
-    return [{ id: genId(), name: "默认账本", records: oldRecords, budget: oldBudget }];
+    return [{
+      id: genId(), name: "默认账本", records: oldRecords, budget: oldBudget,
+      incomeCategories: INCOME_CATEGORIES.slice(),
+      expenseCategories: EXPENSE_CATEGORIES.slice()
+    }];
   }
 
   function saveBooks() {
@@ -574,6 +588,18 @@
     return b || books[0];
   }
 
+  function getIncomeCategories() {
+    var b = getCurrentBook();
+    return (b && Array.isArray(b.incomeCategories) && b.incomeCategories.length > 0)
+      ? b.incomeCategories : INCOME_CATEGORIES;
+  }
+
+  function getExpenseCategories() {
+    var b = getCurrentBook();
+    return (b && Array.isArray(b.expenseCategories) && b.expenseCategories.length > 0)
+      ? b.expenseCategories : EXPENSE_CATEGORIES;
+  }
+
   function loadCurrentData() {
     var b = getCurrentBook();
     records = b ? b.records : [];
@@ -614,7 +640,7 @@
 
   // ---------- 类别下拉 ----------
   function renderCategories() {
-    var list = currentType === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    var list = currentType === "income" ? getIncomeCategories() : getExpenseCategories();
     var sel = document.getElementById("category");
     sel.innerHTML = "";
     list.forEach(function (c) {
@@ -623,6 +649,83 @@
       opt.textContent = c;
       sel.appendChild(opt);
     });
+    renderCategoryManager();
+  }
+
+  // ---------- 类别管理（自定义收支类别） ----------
+  function renderCategoryManager() {
+    var el = document.getElementById("catManager");
+    if (!el) return;
+    var list = currentType === "income" ? getIncomeCategories() : getExpenseCategories();
+    el.innerHTML = "";
+    list.forEach(function (c) {
+      var chip = document.createElement("span");
+      chip.className = "cat-chip" + (c === "其他" ? " fixed" : "");
+      chip.innerHTML = escapeHtml(c);
+      if (c !== "其他") {
+        var del = document.createElement("button");
+        del.type = "button";
+        del.className = "del";
+        del.textContent = "✕";
+        del.title = "删除类别「" + c + "」";
+        del.addEventListener("click", function () { deleteCategory(c); });
+        chip.appendChild(del);
+      }
+      el.appendChild(chip);
+    });
+    var addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "cat-add";
+    addBtn.textContent = "＋ 添加" + (currentType === "income" ? "收入" : "支出") + "类别";
+    addBtn.addEventListener("click", addCategory);
+    el.appendChild(addBtn);
+  }
+
+  function addCategory() {
+    var type = currentType;
+    var name = window.prompt("请输入新" + (type === "income" ? "收入" : "支出") + "类别名称：");
+    if (!name) return;
+    name = name.trim();
+    if (!name) return;
+    if (name.length > 10) {
+      showToast("类别名称不能超过 10 个字");
+      return;
+    }
+    var list = type === "income" ? getIncomeCategories() : getExpenseCategories();
+    if (list.indexOf(name) >= 0) {
+      showToast("该类别已存在");
+      return;
+    }
+    var b = getCurrentBook();
+    if (type === "income") {
+      b.incomeCategories = list.concat([name]);
+    } else {
+      b.expenseCategories = list.concat([name]);
+    }
+    saveBooks();
+    renderCategories();
+    showToast("已添加类别「" + name + "」");
+  }
+
+  function deleteCategory(name) {
+    if (name === "其他") return;
+    if (!window.confirm("确定删除类别「" + name + "」吗？该类别的预算设置会被清除（已有记录不受影响）。")) return;
+    var type = currentType;
+    var b = getCurrentBook();
+    if (type === "income") {
+      b.incomeCategories = (b.incomeCategories || INCOME_CATEGORIES.slice()).filter(function (c) { return c !== name; });
+    } else {
+      b.expenseCategories = (b.expenseCategories || EXPENSE_CATEGORIES.slice()).filter(function (c) { return c !== name; });
+      // 同步清除该类别的预算
+      if (budget.categories && budget.categories[name] != null) {
+        delete budget.categories[name];
+        saveBudget();
+      }
+    }
+    saveBooks();
+    renderCategories();
+    if (type === "expense") renderBudget();
+    showToast("已删除类别「" + name + "」");
   }
 
   // ---------- 明细列表 ----------
@@ -910,6 +1013,13 @@
       document.getElementById("btnSaveBudget").addEventListener("click", saveBudgetEdit);
       document.getElementById("btnCancelBudget").addEventListener("click", cancelBudgetEdit);
       document.getElementById("btnClearBudgetEdit").addEventListener("click", clearBudgetEdit);
+      // 输入时实时计算"其他"类别预算
+      var totalInput = document.getElementById("budgetTotalInput");
+      totalInput.addEventListener("input", updateOtherBudget);
+      document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
+        if (inp.dataset.cat !== "其他") inp.addEventListener("input", updateOtherBudget);
+      });
+      updateOtherBudget();
     } else {
       var editBtn = document.getElementById("btnEditBudget");
       if (editBtn) editBtn.addEventListener("click", function () { budgetMode = "edit"; renderBudget(); });
@@ -922,7 +1032,7 @@
     var cur = currentMonthExpense();
     var total = budget.total;
     var spent = cur.total;
-    var hasCatBudget = EXPENSE_CATEGORIES.some(function (c) { return (budget.categories[c] || 0) > 0; });
+    var hasCatBudget = getExpenseCategories().some(function (c) { return (budget.categories[c] || 0) > 0; });
     var hasBudget = total > 0 || hasCatBudget;
     var html = "";
 
@@ -966,7 +1076,7 @@
     // 类别预算详情
     if (hasBudget) {
       var rows = [];
-      EXPENSE_CATEGORIES.forEach(function (c) {
+      getExpenseCategories().forEach(function (c) {
         var b = budget.categories[c] || 0;
         var s = cur.byCat[c] || 0;
         if (b === 0 && s === 0) return;
@@ -1002,10 +1112,11 @@
     var html = '<div class="budget-edit">';
     html += '<div class="form-row"><label>月度总预算</label>';
     html += '<input type="number" id="budgetTotalInput" value="' + (budget.total || "") + '" min="0" step="0.01" placeholder="0.00"></div>';
-    EXPENSE_CATEGORIES.forEach(function (c) {
+    getExpenseCategories().forEach(function (c) {
       var v = budget.categories[c] || "";
-      html += '<div class="form-row"><label>' + escapeHtml(c) + '</label>';
-      html += '<input type="number" data-cat="' + escapeHtml(c) + '" value="' + v + '" min="0" step="0.01" placeholder="0.00"></div>';
+      var isOther = c === "其他";
+      html += '<div class="form-row"><label>' + escapeHtml(c) + (isOther ? '<span class="budget-auto-hint">（自动）</span>' : '') + '</label>';
+      html += '<input type="number" data-cat="' + escapeHtml(c) + '" value="' + v + '" min="0" step="0.01" placeholder="0.00"' + (isOther ? ' readonly' : '') + '></div>';
     });
     html += '<div class="budget-actions">';
     html += '<button type="button" class="save" id="btnSaveBudget">保存</button>';
@@ -1050,7 +1161,62 @@
     document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
       inp.value = "";
     });
+    updateOtherBudget();
     showToast("已清空输入");
+  }
+
+  // 实时计算"其他"类别预算 = 月度总预算 − 其他类别预算合计（不含"其他"）
+  function updateOtherBudget() {
+    var totalInput = document.getElementById("budgetTotalInput");
+    var total = parseFloat(totalInput.value);
+    if (isNaN(total) || total < 0) total = 0;
+    var sumWithoutOther = 0;
+    var otherInput = null;
+    document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
+      if (inp.dataset.cat === "其他") { otherInput = inp; return; }
+      var v = parseFloat(inp.value);
+      if (!isNaN(v) && v > 0) sumWithoutOther += v;
+    });
+    if (!otherInput) return;
+    var remaining = Math.max(0, total - sumWithoutOther);
+    otherInput.value = remaining > 0 ? remaining.toFixed(2) : "";
+  }
+
+  function saveBudgetEdit() {
+    var totalInput = document.getElementById("budgetTotalInput");
+    var total = parseFloat(totalInput.value);
+    if (isNaN(total) || total < 0) total = 0;
+    total = Math.round(total * 100) / 100;
+
+    var cats = {};
+    var sumWithoutOther = 0;
+    document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
+      var v = parseFloat(inp.value);
+      if (!isNaN(v) && v > 0) {
+        cats[inp.dataset.cat] = Math.round(v * 100) / 100;
+        if (inp.dataset.cat !== "其他") sumWithoutOther += cats[inp.dataset.cat];
+      }
+    });
+
+    // 约束：除"其他"外的类别预算合计不能超过月度总预算
+    if (total > 0 && sumWithoutOther > total + 0.001) {
+      showToast("除「其他」外的类别预算合计 ¥" + formatMoney(sumWithoutOther) + " 超过月度总预算 ¥" + formatMoney(total));
+      return;
+    }
+
+    // 若除"其他"外合计小于总预算，剩余自动归入"其他"
+    if (total > 0 && sumWithoutOther < total - 0.001) {
+      cats["其他"] = Math.round((total - sumWithoutOther) * 100) / 100;
+    } else {
+      delete cats["其他"];
+    }
+
+    budget.total = total;
+    budget.categories = cats;
+    saveBudget();
+    budgetMode = "view";
+    renderBudget();
+    showToast("预算已保存");
   }
 
   function checkBudgetAlert(record) {
@@ -1205,7 +1371,11 @@
     if (!name) return;
     name = name.trim();
     if (!name) return;
-    var book = { id: genId(), name: name, records: [], budget: { total: 0, categories: {} } };
+    var book = {
+      id: genId(), name: name, records: [], budget: { total: 0, categories: {} },
+      incomeCategories: INCOME_CATEGORIES.slice(),
+      expenseCategories: EXPENSE_CATEGORIES.slice()
+    };
     books.push(book);
     currentBookId = book.id;
     records = book.records;
