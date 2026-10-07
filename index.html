@@ -144,6 +144,14 @@
   .stats-bar.income { background: #e8f7ee; }
   .stats-bar.expense { background: #fdeeee; }
   .stats-empty { text-align: center; color: var(--text-light); font-size: 13px; padding: 20px 0; }
+  .chart-box { margin-bottom: 14px; }
+  .chart-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  .chart-cell { display: flex; flex-direction: column; align-items: center; flex: 1 1 140px; min-width: 130px; max-width: 220px; }
+  .stats-chart { width: 100%; max-width: 320px; height: auto; display: block; margin: 0 auto; }
+  .chart-cell .stats-chart { max-width: 140px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; margin-top: 6px; font-size: 11px; color: var(--text-light); line-height: 1.6; }
+  .chart-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .chart-empty { color: var(--text-light); font-size: 12px; padding: 50px 0; text-align: center; }
   .toast {
     position: fixed;
     top: 20px;
@@ -386,6 +394,86 @@
     el.innerHTML = currentDim === "month" ? renderMonthStats() : renderCategoryStats();
   }
 
+  // ---------- 图表（纯 SVG，无外部依赖） ----------
+  var CHART_PALETTE = ["#2f6fed", "#16a34a", "#dc2626", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16", "#64748b"];
+
+  function renderMonthChart(months, map) {
+    if (!months.length) return "";
+    var maxVal = 0;
+    months.forEach(function (m) {
+      var v = Math.max(map[m].income, map[m].expense);
+      if (v > maxVal) maxVal = v;
+    });
+    if (maxVal === 0) return "";
+    var W = 320, H = 168, padL = 10, padR = 10, padT = 18, padB = 26;
+    var plotW = W - padL - padR, plotH = H - padT - padB;
+    var groupW = plotW / months.length;
+    var barW = Math.min(12, groupW / 3.2);
+    var out = '<div class="chart-box"><svg class="stats-chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">';
+    out += '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="#e5e7eb" stroke-width="1"/>';
+    months.forEach(function (m, i) {
+      var d = map[m];
+      var gx = padL + groupW * i + groupW / 2;
+      var inH = (d.income / maxVal) * plotH;
+      var exH = (d.expense / maxVal) * plotH;
+      if (d.income > 0) {
+        out += '<rect x="' + (gx - barW - 1).toFixed(1) + '" y="' + (padT + plotH - inH).toFixed(1) + '" width="' + barW + '" height="' + inH.toFixed(1) + '" rx="2" fill="#16a34a"/>';
+        out += '<text x="' + (gx - barW / 2 - 1).toFixed(1) + '" y="' + (padT + plotH - inH - 3).toFixed(1) + '" text-anchor="middle" font-size="9" fill="#6b7280">' + formatMoney(d.income) + '</text>';
+      }
+      if (d.expense > 0) {
+        out += '<rect x="' + (gx + 1).toFixed(1) + '" y="' + (padT + plotH - exH).toFixed(1) + '" width="' + barW + '" height="' + exH.toFixed(1) + '" rx="2" fill="#dc2626"/>';
+        out += '<text x="' + (gx + barW / 2 + 1).toFixed(1) + '" y="' + (padT + plotH - exH - 3).toFixed(1) + '" text-anchor="middle" font-size="9" fill="#6b7280">' + formatMoney(d.expense) + '</text>';
+      }
+      var label = m.length >= 7 ? m.slice(5) : m;
+      out += '<text x="' + gx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#6b7280">' + escapeHtml(label) + '</text>';
+    });
+    out += '</svg>';
+    out += '<div class="chart-legend"><span><span class="dot" style="background:#16a34a"></span>收入</span><span><span class="dot" style="background:#dc2626"></span>支出</span></div>';
+    out += '</div>';
+    return out;
+  }
+
+  function renderCategoryDonut(arr, total, type) {
+    var label = type === "income" ? "收入" : "支出";
+    var colMain = type === "income" ? "#16a34a" : "#dc2626";
+    if (total === 0) {
+      return '<div class="chart-cell"><div class="chart-empty">无' + label + '数据</div></div>';
+    }
+    var W = 140, H = 140, cx = 70, cy = 70, r = 50;
+    var C = 2 * Math.PI * r;
+    var segs = arr.filter(function (it) { return it.type === type; });
+    var out = '<div class="chart-cell"><svg class="stats-chart" viewBox="0 0 ' + W + ' ' + H + '">';
+    out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#f3f5f9" stroke-width="18"/>';
+    var offset = 0;
+    segs.forEach(function (it, i) {
+      var len = (it.amount / total) * C;
+      var color = CHART_PALETTE[i % CHART_PALETTE.length];
+      out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="18" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
+      offset += len;
+    });
+    out += '<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-size="11" fill="#6b7280">' + label + '</text>';
+    out += '<text x="' + cx + '" y="' + (cy + 14) + '" text-anchor="middle" font-size="12" font-weight="700" fill="' + colMain + '">' + formatMoney(total) + '</text>';
+    out += '</svg>';
+    var legend = '<div class="chart-legend">';
+    segs.forEach(function (it, i) {
+      var color = CHART_PALETTE[i % CHART_PALETTE.length];
+      var pct = (it.amount / total * 100).toFixed(1);
+      legend += '<span><span class="dot" style="background:' + color + '"></span>' + escapeHtml(it.category) + ' ' + pct + '%</span>';
+    });
+    legend += '</div>';
+    out += legend;
+    out += '</div>';
+    return out;
+  }
+
+  function renderCategoryChart(arr, incomeTotal, expenseTotal) {
+    if (incomeTotal === 0 && expenseTotal === 0) return "";
+    return '<div class="chart-box"><div class="chart-row">'
+      + renderCategoryDonut(arr, incomeTotal, "income")
+      + renderCategoryDonut(arr, expenseTotal, "expense")
+      + '</div></div>';
+  }
+
   function renderMonthStats() {
     var map = {};
     records.forEach(function (r) {
@@ -401,7 +489,7 @@
       var v = Math.max(map[m].income, map[m].expense);
       if (v > maxVal) maxVal = v;
     });
-    var html = '<table class="stats-table"><thead><tr>' +
+    var html = renderMonthChart(months, map) + '<table class="stats-table"><thead><tr>' +
       '<th>月份</th><th>收入</th><th>支出</th><th>结余</th></tr></thead><tbody>';
     months.forEach(function (m) {
       var d = map[m];
@@ -440,7 +528,7 @@
     arr.forEach(function (it) {
       if (it.amount > maxVal) maxVal = it.amount;
     });
-    var html = '<table class="stats-table"><thead><tr>' +
+    var html = renderCategoryChart(arr, incomeTotal, expenseTotal) + '<table class="stats-table"><thead><tr>' +
       '<th>类别</th><th>类型</th><th>金额</th><th>占比</th></tr></thead><tbody>';
     arr.forEach(function (it) {
       var total = it.type === "income" ? incomeTotal : expenseTotal;
