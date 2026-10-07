@@ -152,6 +152,39 @@
   .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; margin-top: 6px; font-size: 11px; color: var(--text-light); line-height: 1.6; }
   .chart-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
   .chart-empty { color: var(--text-light); font-size: 12px; padding: 50px 0; text-align: center; }
+  .budget-overview { margin-bottom: 12px; }
+  .budget-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .budget-row .label { font-size: 13px; color: var(--text-light); flex: 1; }
+  .budget-row .value { font-size: 16px; font-weight: 600; }
+  .btn-link { border: none; background: none; color: var(--primary); cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 4px; }
+  .btn-link:hover { background: var(--primary-light); }
+  .budget-progress { margin-bottom: 4px; }
+  .budget-progress .bar { height: 8px; background: var(--primary-light); border-radius: 4px; overflow: hidden; }
+  .budget-progress .fill { height: 100%; background: var(--primary); border-radius: 4px; transition: width 0.3s; }
+  .budget-progress .fill.over { background: var(--expense); }
+  .budget-meta { font-size: 12px; color: var(--text-light); margin-top: 4px; }
+  .budget-meta .over { color: var(--expense); font-weight: 600; }
+  .budget-cats { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .budget-cats th, .budget-cats td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--border); }
+  .budget-cats th:first-child, .budget-cats td:first-child { text-align: left; }
+  .budget-cats th { color: var(--text-light); font-weight: 500; font-size: 12px; }
+  .budget-cats tr:last-child td { border-bottom: none; }
+  .budget-cats .mini-bar { display: inline-block; width: 60px; height: 6px; background: var(--primary-light); border-radius: 3px; vertical-align: middle; position: relative; overflow: hidden; }
+  .budget-cats .mini-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--primary); border-radius: 3px; }
+  .budget-cats .mini-bar-fill.over { background: var(--expense); }
+  .budget-cats .status { font-size: 12px; white-space: nowrap; }
+  .budget-cats .status.ok { color: var(--income); }
+  .budget-cats .status.over { color: var(--expense); font-weight: 600; }
+  .budget-edit .form-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .budget-edit .form-row label { width: 80px; font-size: 13px; color: var(--text-light); flex-shrink: 0; }
+  .budget-edit .form-row input { flex: 1; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; outline: none; }
+  .budget-edit .form-row input:focus { border-color: var(--primary); }
+  .budget-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .budget-actions button { flex: 1; padding: 10px; border-radius: 6px; cursor: pointer; font-size: 14px; border: 1px solid var(--border); background: #fff; color: var(--text); transition: opacity 0.2s; }
+  .budget-actions .save { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+  .budget-actions .save:hover { opacity: 0.9; }
+  .budget-empty { text-align: center; color: var(--text-light); font-size: 13px; padding: 16px 0; }
+  .budget-warn { background: #fdeeee; color: var(--expense); border-radius: 6px; padding: 8px 10px; font-size: 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 6px; }
   .toast {
     position: fixed;
     top: 20px;
@@ -205,6 +238,11 @@
   </div>
 
   <div class="card">
+    <h2>预算</h2>
+    <div id="budgetContent"></div>
+  </div>
+
+  <div class="card">
     <h2>记一笔</h2>
     <div class="type-switch" id="typeSwitch">
       <button type="button" class="income-btn active" data-type="income">收入</button>
@@ -244,11 +282,14 @@
   "use strict";
 
   var STORAGE_KEY = "simple-bookkeeping-records";
+  var BUDGET_KEY = "simple-bookkeeping-budget";
 
   var INCOME_CATEGORIES = ["工资", "奖金", "兼职", "理财", "红包", "其他"];
   var EXPENSE_CATEGORIES = ["餐饮", "购物", "交通", "居住", "娱乐", "医疗", "教育", "通讯", "其他"];
 
   var records = loadRecords();
+  var budget = loadBudget();
+  var budgetMode = "view";
   var currentType = "income";
   var currentDim = "month";
   var editId = null;
@@ -551,6 +592,186 @@
     renderList();
     renderSummary();
     renderStats();
+    renderBudget();
+  }
+
+  // ---------- 预算 ----------
+  function loadBudget() {
+    try {
+      var data = JSON.parse(localStorage.getItem(BUDGET_KEY));
+      if (data && typeof data === "object") {
+        var cats = {};
+        if (data.categories && typeof data.categories === "object") {
+          Object.keys(data.categories).forEach(function (k) {
+            var v = Number(data.categories[k]);
+            if (!isNaN(v) && v > 0) cats[k] = Math.round(v * 100) / 100;
+          });
+        }
+        return { total: Math.max(0, Number(data.total) || 0), categories: cats };
+      }
+    } catch (e) { /* 损坏则重置 */ }
+    return { total: 0, categories: {} };
+  }
+
+  function saveBudget() {
+    localStorage.setItem(BUDGET_KEY, JSON.stringify(budget));
+  }
+
+  function currentMonthExpense() {
+    var ym = todayString().slice(0, 7);
+    var total = 0;
+    var byCat = {};
+    records.forEach(function (r) {
+      if (r.type !== "expense") return;
+      if ((r.date || "").slice(0, 7) !== ym) return;
+      var amt = Number(r.amount) || 0;
+      total += amt;
+      byCat[r.category] = (byCat[r.category] || 0) + amt;
+    });
+    return { ym: ym, total: total, byCat: byCat };
+  }
+
+  function renderBudget() {
+    var el = document.getElementById("budgetContent");
+    el.innerHTML = budgetMode === "edit" ? renderBudgetEdit() : renderBudgetView();
+    if (budgetMode === "edit") {
+      document.getElementById("btnSaveBudget").addEventListener("click", saveBudgetEdit);
+      document.getElementById("btnCancelBudget").addEventListener("click", cancelBudgetEdit);
+    } else {
+      var editBtn = document.getElementById("btnEditBudget");
+      if (editBtn) editBtn.addEventListener("click", function () { budgetMode = "edit"; renderBudget(); });
+    }
+  }
+
+  function renderBudgetView() {
+    var cur = currentMonthExpense();
+    var total = budget.total;
+    var spent = cur.total;
+    var html = "";
+
+    // 超支顶部警告条
+    if (total > 0 && spent > total) {
+      html += '<div class="budget-warn">⚠ 本月总支出已超出预算 ¥' + formatMoney(spent - total) + '</div>';
+    }
+
+    // 总览
+    html += '<div class="budget-overview">';
+    html += '<div class="budget-row">';
+    html += '<span class="label">本月总预算（' + cur.ym + '）</span>';
+    if (total > 0) {
+      html += '<span class="value">¥' + formatMoney(total) + '</span>';
+    } else {
+      html += '<span class="value" style="color:var(--text-light);font-size:14px">未设置</span>';
+    }
+    html += '<button type="button" class="btn-link" id="btnEditBudget">' + (total > 0 ? "设置" : "设置预算") + '</button>';
+    html += '</div>';
+
+    if (total > 0) {
+      var pct = spent / total * 100;
+      var over = spent > total;
+      var fillPct = Math.min(pct, 100);
+      html += '<div class="budget-progress">';
+      html += '<div class="bar"><div class="fill' + (over ? " over" : "") + '" style="width:' + fillPct.toFixed(1) + '%"></div></div>';
+      html += '<div class="budget-meta">';
+      if (over) {
+        html += '已支出 ¥' + formatMoney(spent) + ' / <span class="over">超支 ¥' + formatMoney(spent - total) + '</span>';
+      } else {
+        html += '已支出 ¥' + formatMoney(spent) + ' / 剩余 ¥' + formatMoney(total - spent);
+      }
+      html += '（' + pct.toFixed(0) + '%）</div>';
+      html += '</div>';
+    }
+    html += '</div>';
+
+    // 类别预算详情
+    var hasCatBudget = EXPENSE_CATEGORIES.some(function (c) { return (budget.categories[c] || 0) > 0; });
+    if (hasCatBudget || total > 0) {
+      var rows = [];
+      EXPENSE_CATEGORIES.forEach(function (c) {
+        var b = budget.categories[c] || 0;
+        var s = cur.byCat[c] || 0;
+        if (b === 0 && s === 0) return;
+        rows.push({ c: c, b: b, s: s });
+      });
+      if (rows.length > 0) {
+        html += '<table class="budget-cats"><thead><tr><th>类别</th><th>预算</th><th>已支出</th><th>进度</th><th>状态</th></tr></thead><tbody>';
+        rows.forEach(function (r) {
+          var cpct = r.b > 0 ? (r.s / r.b * 100) : 0;
+          var cover = r.b > 0 && r.s > r.b;
+          var cfill = Math.min(cpct, 100);
+          html += '<tr>';
+          html += '<td>' + escapeHtml(r.c) + '</td>';
+          html += '<td>' + (r.b > 0 ? '¥' + formatMoney(r.b) : '—') + '</td>';
+          html += '<td>¥' + formatMoney(r.s) + '</td>';
+          html += '<td><span class="mini-bar"><span class="mini-bar-fill' + (cover ? " over" : "") + '" style="width:' + cfill.toFixed(0) + '%"></span></span></td>';
+          if (r.b > 0) {
+            html += '<td class="status ' + (cover ? "over" : "ok") + '">' + (cover ? '超支 ¥' + formatMoney(r.s - r.b) : '剩 ¥' + formatMoney(r.b - r.s)) + '</td>';
+          } else {
+            html += '<td class="status">—</td>';
+          }
+          html += '</tr>';
+        });
+        html += '</tbody></table>';
+      }
+    } else {
+      html += '<div class="budget-empty">尚未设置预算，点击右上角"设置预算"开始</div>';
+    }
+    return html;
+  }
+
+  function renderBudgetEdit() {
+    var html = '<div class="budget-edit">';
+    html += '<div class="form-row"><label>月度总预算</label>';
+    html += '<input type="number" id="budgetTotalInput" value="' + (budget.total || "") + '" min="0" step="0.01" placeholder="0.00"></div>';
+    EXPENSE_CATEGORIES.forEach(function (c) {
+      var v = budget.categories[c] || "";
+      html += '<div class="form-row"><label>' + escapeHtml(c) + '</label>';
+      html += '<input type="number" data-cat="' + escapeHtml(c) + '" value="' + v + '" min="0" step="0.01" placeholder="0.00"></div>';
+    });
+    html += '<div class="budget-actions">';
+    html += '<button type="button" class="save" id="btnSaveBudget">保存</button>';
+    html += '<button type="button" id="btnCancelBudget">取消</button>';
+    html += '</div></div>';
+    return html;
+  }
+
+  function saveBudgetEdit() {
+    var totalInput = document.getElementById("budgetTotalInput");
+    var total = parseFloat(totalInput.value);
+    if (isNaN(total) || total < 0) total = 0;
+    budget.total = Math.round(total * 100) / 100;
+    var cats = {};
+    document.querySelectorAll("#budgetContent .budget-edit input[data-cat]").forEach(function (inp) {
+      var v = parseFloat(inp.value);
+      if (!isNaN(v) && v > 0) cats[inp.dataset.cat] = Math.round(v * 100) / 100;
+    });
+    budget.categories = cats;
+    saveBudget();
+    budgetMode = "view";
+    renderBudget();
+    showToast("预算已保存");
+  }
+
+  function cancelBudgetEdit() {
+    budgetMode = "view";
+    renderBudget();
+  }
+
+  function checkBudgetAlert(record) {
+    if (record.type !== "expense") return "";
+    var amt = Number(record.amount) || 0;
+    var cur = currentMonthExpense();
+    // 总预算：本次刚好跨过阈值
+    if (budget.total > 0 && cur.total > budget.total && (cur.total - amt) <= budget.total) {
+      return "⚠ 本月总支出已超预算 ¥" + formatMoney(budget.total);
+    }
+    // 类别预算
+    var catB = budget.categories[record.category];
+    var catNow = cur.byCat[record.category] || 0;
+    if (catB > 0 && catNow > catB && (catNow - amt) <= catB) {
+      return "⚠ 「" + record.category + "」已超本月预算 ¥" + formatMoney(catB);
+    }
+    return "";
   }
 
   // ---------- 增删 ----------
@@ -575,7 +796,10 @@
     amountInput.value = "";
     document.getElementById("note").value = "";
     document.getElementById("date").value = todayString();
-    showToast("已记录 " + (record.type === "income" ? "收入" : "支出") + " " + formatMoney(record.amount) + " 元");
+    var msg = "已记录 " + (record.type === "income" ? "收入" : "支出") + " " + formatMoney(record.amount) + " 元";
+    var warn = checkBudgetAlert(record);
+    if (warn) msg += " · " + warn;
+    showToast(msg);
   }
 
   function deleteRecord(id) {
