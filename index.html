@@ -25,8 +25,36 @@
     line-height: 1.6;
   }
   .container { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; }
-  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
   header h1 { font-size: 22px; }
+  .book-switch { display: flex; align-items: center; gap: 6px; }
+  .book-switch select {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 13px;
+    background: #fff;
+    color: var(--text);
+    outline: none;
+    max-width: 160px;
+  }
+  .book-switch select:focus { border-color: var(--primary); }
+  .book-btn {
+    width: 30px; height: 30px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--text);
+    font-size: 16px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    line-height: 1;
+  }
+  .book-btn:hover { border-color: var(--primary); color: var(--primary); }
+  .book-btn.del:hover { border-color: var(--expense); color: var(--expense); background: #fdeeee; }
   .balance-box {
     background: linear-gradient(135deg, #3b82f6, #2563eb);
     color: #fff;
@@ -36,6 +64,7 @@
     box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25);
   }
   .balance-box .label { font-size: 13px; opacity: 0.85; }
+  .balance-box .label .count { color: rgba(255, 255, 255, 0.9); margin-left: 8px; font-size: 12px; }
   .balance-box .value { font-size: 32px; font-weight: 700; margin-top: 4px; }
   .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
   .stat-card { background: var(--card); border-radius: var(--radius); padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
@@ -232,11 +261,15 @@
 <div class="container">
   <header>
     <h1>📒 简易记账本</h1>
-    <span class="count" id="headerCount"></span>
+    <div class="book-switch">
+      <select id="bookSelect" title="切换账本"></select>
+      <button type="button" class="book-btn" id="btnNewBook" title="新建账本">＋</button>
+      <button type="button" class="book-btn del" id="btnDelBook" title="删除当前账本">✕</button>
+    </div>
   </header>
 
   <div class="balance-box">
-    <div class="label">当前结余（元）</div>
+    <div class="label">当前结余（元）<span class="count" id="headerCount"></span></div>
     <div class="value" id="balanceValue">0.00</div>
   </div>
 
@@ -309,30 +342,77 @@
 (function () {
   "use strict";
 
-  var STORAGE_KEY = "simple-bookkeeping-records";
-  var BUDGET_KEY = "simple-bookkeeping-budget";
+  var BOOKS_KEY = "simple-bookkeeping-books";
+  var LEGACY_RECORDS_KEY = "simple-bookkeeping-records";
+  var LEGACY_BUDGET_KEY = "simple-bookkeeping-budget";
 
   var INCOME_CATEGORIES = ["工资", "奖金", "兼职", "理财", "红包", "其他"];
   var EXPENSE_CATEGORIES = ["餐饮", "购物", "交通", "居住", "娱乐", "医疗", "教育", "通讯", "其他"];
 
-  var records = loadRecords();
-  var budget = loadBudget();
+  var books = loadBooks();
+  var currentBookId = (books[0] && books[0].id) || null;
+  var records = [];
+  var budget = { total: 0, categories: {} };
   var budgetMode = "view";
   var currentType = "income";
   var currentDim = "month";
   var editId = null;
+  loadCurrentData();
 
   // ---------- 基础工具 ----------
-  function loadRecords() {
+  function genId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function loadBooks() {
     try {
-      var data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (Array.isArray(data)) return data;
-    } catch (e) { /* 数据损坏时重置 */ }
-    return [];
+      var data = JSON.parse(localStorage.getItem(BOOKS_KEY));
+      if (Array.isArray(data) && data.length > 0) return data;
+    } catch (e) { /* 损坏则重建 */ }
+    // 迁移旧版本独立存储的记录与预算到默认账本
+    var oldRecords = [];
+    var oldBudget = { total: 0, categories: {} };
+    try {
+      var r = JSON.parse(localStorage.getItem(LEGACY_RECORDS_KEY));
+      if (Array.isArray(r)) oldRecords = r;
+    } catch (e) {}
+    try {
+      var b = JSON.parse(localStorage.getItem(LEGACY_BUDGET_KEY));
+      if (b && typeof b === "object") {
+        var cats = {};
+        if (b.categories && typeof b.categories === "object") {
+          Object.keys(b.categories).forEach(function (k) {
+            var v = Number(b.categories[k]);
+            if (!isNaN(v) && v > 0) cats[k] = Math.round(v * 100) / 100;
+          });
+        }
+        oldBudget = { total: Math.max(0, Number(b.total) || 0), categories: cats };
+      }
+    } catch (e) {}
+    return [{ id: genId(), name: "默认账本", records: oldRecords, budget: oldBudget }];
+  }
+
+  function saveBooks() {
+    localStorage.setItem(BOOKS_KEY, JSON.stringify(books));
+  }
+
+  function getCurrentBook() {
+    var b = null;
+    for (var i = 0; i < books.length; i++) {
+      if (books[i].id === currentBookId) { b = books[i]; break; }
+    }
+    return b || books[0];
+  }
+
+  function loadCurrentData() {
+    var b = getCurrentBook();
+    records = b ? b.records : [];
+    budget = b ? b.budget : { total: 0, categories: {} };
   }
 
   function saveRecords() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    var b = getCurrentBook();
+    if (b) { b.records = records; saveBooks(); }
   }
 
   function todayString() {
@@ -634,25 +714,9 @@
   }
 
   // ---------- 预算 ----------
-  function loadBudget() {
-    try {
-      var data = JSON.parse(localStorage.getItem(BUDGET_KEY));
-      if (data && typeof data === "object") {
-        var cats = {};
-        if (data.categories && typeof data.categories === "object") {
-          Object.keys(data.categories).forEach(function (k) {
-            var v = Number(data.categories[k]);
-            if (!isNaN(v) && v > 0) cats[k] = Math.round(v * 100) / 100;
-          });
-        }
-        return { total: Math.max(0, Number(data.total) || 0), categories: cats };
-      }
-    } catch (e) { /* 损坏则重置 */ }
-    return { total: 0, categories: {} };
-  }
-
   function saveBudget() {
-    localStorage.setItem(BUDGET_KEY, JSON.stringify(budget));
+    var b = getCurrentBook();
+    if (b) { b.budget = budget; saveBooks(); }
   }
 
   function currentMonthExpense() {
@@ -917,6 +981,71 @@
     showToast("已导出 " + sorted.length + " 条记录（JSON）");
   }
 
+  // ---------- 账本管理 ----------
+  function renderBookSelect() {
+    var sel = document.getElementById("bookSelect");
+    sel.innerHTML = "";
+    books.forEach(function (b) {
+      var opt = document.createElement("option");
+      opt.value = b.id;
+      opt.textContent = b.name + "（" + (b.records ? b.records.length : 0) + " 笔）";
+      if (b.id === currentBookId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  function switchBook(id) {
+    currentBookId = id;
+    loadCurrentData();
+    budgetMode = "view";
+    document.getElementById("date").value = todayString();
+    renderCategories();
+    renderBookSelect();
+    renderAll();
+    var b = getCurrentBook();
+    showToast("已切换到「" + (b ? b.name : "") + "」");
+  }
+
+  function createBook() {
+    var name = window.prompt("请输入新账本名称：", "新账本");
+    if (!name) return;
+    name = name.trim();
+    if (!name) return;
+    var book = { id: genId(), name: name, records: [], budget: { total: 0, categories: {} } };
+    books.push(book);
+    currentBookId = book.id;
+    records = book.records;
+    budget = book.budget;
+    budgetMode = "view";
+    saveBooks();
+    document.getElementById("date").value = todayString();
+    renderCategories();
+    renderBookSelect();
+    renderAll();
+    showToast("已创建并切换到「" + name + "」");
+  }
+
+  function deleteBook() {
+    if (books.length <= 1) {
+      showToast("至少保留一个账本");
+      return;
+    }
+    var b = getCurrentBook();
+    if (!b) return;
+    var count = b.records ? b.records.length : 0;
+    if (!window.confirm("确定删除账本「" + b.name + "」吗？该账本下 " + count + " 条记录将一并删除，不可恢复。")) return;
+    books = books.filter(function (x) { return x.id !== b.id; });
+    currentBookId = books[0].id;
+    saveBooks();
+    loadCurrentData();
+    budgetMode = "view";
+    document.getElementById("date").value = todayString();
+    renderCategories();
+    renderBookSelect();
+    renderAll();
+    showToast("已删除账本「" + b.name + "」");
+  }
+
   // ---------- 事件绑定 ----------
   function bindEvents() {
     document.getElementById("typeSwitch").addEventListener("click", function (e) {
@@ -935,6 +1064,12 @@
     document.getElementById("btnClear").addEventListener("click", clearAll);
     document.getElementById("btnExportCsv").addEventListener("click", exportCSV);
     document.getElementById("btnExportJson").addEventListener("click", exportJSON);
+
+    document.getElementById("bookSelect").addEventListener("change", function (e) {
+      switchBook(e.target.value);
+    });
+    document.getElementById("btnNewBook").addEventListener("click", createBook);
+    document.getElementById("btnDelBook").addEventListener("click", deleteBook);
 
     document.getElementById("statsSwitch").addEventListener("click", function (e) {
       var btn = e.target.closest("button");
@@ -959,6 +1094,7 @@
   function init() {
     document.getElementById("date").value = todayString();
     renderCategories();
+    renderBookSelect();
     bindEvents();
     renderAll();
   }
